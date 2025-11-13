@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Batch-wise Settings (Prototype)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 min-h-screen p-6">
+  <div class="max-w-4xl mx-auto p-6 bg-white rounded-2xl shadow-md" id="app">
+    <header class="mb-6">
+      <h1 class="text-2xl font-semibold">Batch-wise Settings</h1>
+      <p class="text-sm text-slate-500 mt-1">Configure batch-level behaviour for items.</p>
+    </header>
+
+    <div class="mb-6">
+      <label class="flex items-center cursor-pointer gap-3">
+        <input id="batchEnabled" type="checkbox" class="h-5 w-5" />
+        <div>
+          <div class="text-base font-medium">Enable Batch Wise Inventory</div>
+          <div class="text-xs text-slate-500">Toggle to enable batch-wise feature and configure related fields.</div>
+        </div>
+      </label>
+    </div>
+
+    <div id="panel">
+      <!-- dynamic content injected by JS -->
+    </div>
+
+    <!-- Toast area -->
+    <div id="toastArea" class="fixed bottom-6 right-6 space-y-2"></div>
+
+    <!-- Confirm modal -->
+    <div id="confirmModal" class="fixed inset-0 hidden items-center justify-center bg-black/40">
+      <div class="bg-white rounded-lg p-6 w-96 shadow-2xl">
+        <h3 id="confirmTitle" class="text-lg font-semibold mb-2"></h3>
+        <p id="confirmText" class="text-slate-600 mb-4"></p>
+        <div class="flex justify-end gap-3">
+          <button id="confirmNo" class="px-4 py-2 border rounded">No</button>
+          <button id="confirmYes" class="px-4 py-2 rounded bg-indigo-600 text-white">Yes</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="mt-8 text-xs text-slate-500">
+      Notes: All behaviors are implemented as a prototype. Real integration would wire these values to item-level settings and enforce validations at invoice creation.
+    </footer>
+  </div>
+
+  <script>
+    // State (mirrors the React prototype)
+    const state = {
+      batchEnabled: false,
+      requireManufacturing: false,
+      requireExpiry: false,
+      dateFormat: 'Month & Year',
+      allowExpired: 'Warn & Allow',
+      expiredWarningDays: '',
+      batchMrp: 'No',
+      batchSalesPrice: 'No',
+      batchRemarks: 'No',
+      toast: null, // { type, text, id }
+      confirmModal: null // { title, text, onConfirm, onCancel }
+    };
+
+    // DOM refs
+    const panel = document.getElementById('panel');
+    const batchEnabledInput = document.getElementById('batchEnabled');
+    const toastArea = document.getElementById('toastArea');
+    const confirmModal = document.getElementById('confirmModal');
+    const confirmTitle = document.getElementById('confirmTitle');
+    const confirmText = document.getElementById('confirmText');
+    const confirmYes = document.getElementById('confirmYes');
+    const confirmNo = document.getElementById('confirmNo');
+
+    // Helpers
+    function setState(changes) {
+      Object.assign(state, changes);
+      render();
+    }
+
+    function handleExpiredWarningInput(raw) {
+      const digitsOnly = raw.replace(/[^0-9]/g, '');
+      const truncated = digitsOnly.slice(0, 3);
+      setState({ expiredWarningDays: truncated });
+    }
+
+    function toastClass(type) {
+      switch (type) {
+        case 'success': return 'bg-green-600 text-white';
+        case 'warning': return 'bg-yellow-500 text-black';
+        case 'error': return 'bg-red-600 text-white';
+        case 'info': default: return 'bg-slate-800 text-white';
+      }
+    }
+
+    function showToast({ type = 'info', text = '' } = {}) {
+      const id = String(Date.now()) + Math.random().toString(36).slice(2,6);
+      const el = document.createElement('div');
+      el.className = `px-4 py-3 rounded shadow-lg ${toastClass(type)}`;
+      el.innerHTML = `<div class="flex items-center gap-3"><div class="text-sm">${escapeHtml(text)}</div><button class="ml-4 underline text-xs">Dismiss</button></div>`;
+      el.querySelector('button').addEventListener('click', () => { el.remove(); });
+      toastArea.appendChild(el);
+      // auto remove after 6s
+      setTimeout(() => el.remove(), 6000);
+    }
+
+    function showConfirm({ title = '', text = '', onConfirm = () => {}, onCancel = () => {} } = {}) {
+      confirmTitle.textContent = title;
+      confirmText.textContent = text;
+      confirmModal.classList.remove('hidden');
+      function cleanup() {
+        confirmModal.classList.add('hidden');
+        confirmYes.removeEventListener('click', yesHandler);
+        confirmNo.removeEventListener('click', noHandler);
+      }
+      function yesHandler() { cleanup(); onConfirm(); }
+      function noHandler() { cleanup(); onCancel(); }
+      confirmYes.addEventListener('click', yesHandler);
+      confirmNo.addEventListener('click', noHandler);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+    }
+
+    // Main simulation logic from the React prototype
+    function simulateInvoiceCheck({ batchNo = 'B-001', daysUntilExpiry = 0 } = {}) {
+      daysUntilExpiry = typeof daysUntilExpiry === 'number' ? daysUntilExpiry : Number(daysUntilExpiry) || 0;
+
+      if (daysUntilExpiry < 0) {
+        if (state.allowExpired === 'Allow') {
+          showToast({ type: 'info', text: `Batch ${batchNo} is expired — allowed by settings.` });
+          return true;
+        }
+
+        if (state.allowExpired === 'Warn & Allow') {
+          showConfirm({
+            title: 'Expired Batch',
+            text: `Batch ${batchNo} is expired. Do you want to proceed?`,
+            onConfirm: () => { showToast({ type: 'success', text: `Proceeded with expired batch ${batchNo}.` }); },
+            onCancel: () => { showToast({ type: 'error', text: `Action cancelled for expired batch ${batchNo}.` }); }
+          });
+          return false;
+        }
+
+        // Restrict
+        showToast({ type: 'error', text: `Batch ${batchNo} is expired.` });
+        return false;
+      }
+
+      if (state.expiredWarningDays) {
+        const threshold = parseInt(state.expiredWarningDays, 10);
+        if (!isNaN(threshold) && daysUntilExpiry <= threshold) {
+          const dayWord = daysUntilExpiry === 1 ? 'day' : 'days';
+          showToast({ type: 'warning', text: `Batch ${batchNo} is expiring in ${daysUntilExpiry} ${dayWord}.` });
+          return true;
+        }
+      }
+
+      showToast({ type: 'success', text: `Batch ${batchNo} ok (expires in ${daysUntilExpiry} days).` });
+      return true;
+    }
+
+    // Render function builds the panel UI according to state
+    function render() {
+      batchEnabledInput.checked = state.batchEnabled;
+
+      if (!state.batchEnabled) {
+        panel.innerHTML = `<div class="p-4 text-slate-500 border rounded">Batch-wise toggle is disabled. The batch-specific fields are hidden.</div>`;
+        return;
+      }
+
+      // determine if date format control should show
+      const shouldShowDateFormat = state.requireManufacturing || state.requireExpiry;
+
+      panel.innerHTML = `
+        <div class="space-y-4">
+          <div class="grid grid-cols-2 gap-4 items-start">
+            <label class="flex items-center gap-2">
+              <input id="requireExpiry" type="checkbox" class="h-4 w-4" ${state.requireExpiry ? 'checked' : ''} />
+              <span class="text-sm">Require Expiry</span>
+            </label>
+
+            <label class="flex items-center gap-2">
+              <input id="requireManufacturing" type="checkbox" class="h-4 w-4" ${state.requireManufacturing ? 'checked' : ''} />
+              <span class="text-sm">Require Manufacturing</span>
+            </label>
+          </div>
+
+          ${shouldShowDateFormat ? `
+            <div>
+              <label class="block text-sm font-medium">Date Format (applies to Manufacturing & Expiry)</label>
+              <select id="dateFormat" class="mt-1 border rounded px-3 py-2 w-64">
+                <option ${state.dateFormat === 'Full Date' ? 'selected' : ''}>Full Date</option>
+                <option ${state.dateFormat === 'Month & Year' ? 'selected' : ''}>Month & Year</option>
+              </select>
+              <p class="text-xs text-slate-500 mt-1">Select how dates are captured for manufacturing and expiry</p>
+            </div>
+          ` : ''}
+
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <label class="block text-sm font-medium">Allow Expired Batch</label>
+              <select id="allowExpired" class="mt-1 border rounded px-3 py-2 w-full">
+                <option ${state.allowExpired === 'Allow' ? 'selected' : ''}>Allow</option>
+                <option ${state.allowExpired === 'Warn & Allow' ? 'selected' : ''}>Warn & Allow</option>
+                <option ${state.allowExpired === 'Restrict' ? 'selected' : ''}>Restrict</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium">Expired Warning (No. of days)</label>
+              <input id="expiredWarningDays" type="text" inputmode="numeric" value="${state.expiredWarningDays}" placeholder="No. of days" class="mt-1 border rounded px-3 py-2 w-full" maxlength="3" />
+              <p class="text-xs text-slate-500 mt-1">Enter the number of days before expiry to show a near-expiry warning.</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-4">
+            <div>
+              <label class="block text-sm font-medium">Batch-wise MRP</label>
+              <select id="batchMrp" class="mt-1 border rounded px-3 py-2 w-full">
+                <option ${state.batchMrp === 'Yes' ? 'selected' : ''}>Yes</option>
+                <option ${state.batchMrp === 'No' ? 'selected' : ''}>No</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium">Batch-wise Sales Price</label>
+              <select id="batchSalesPrice" class="mt-1 border rounded px-3 py-2 w-full">
+                <option ${state.batchSalesPrice === 'Yes' ? 'selected' : ''}>Yes</option>
+                <option ${state.batchSalesPrice === 'No' ? 'selected' : ''}>No</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-sm font-medium">Batch Remarks</label>
+              <select id="batchRemarks" class="mt-1 border rounded px-3 py-2 w-full">
+                <option ${state.batchRemarks === 'Yes' ? 'selected' : ''}>Yes</option>
+                <option ${state.batchRemarks === 'No' ? 'selected' : ''}>No</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex gap-3 mt-4">
+            <button id="updateSetting" class="px-4 py-2 rounded bg-indigo-600 text-white">Update Setting</button>
+          </div>
+
+          <div class="mt-6 pt-6 border-t">
+            <div class="flex gap-3">
+              <button id="simExpired" class="px-4 py-2 rounded border text-sm">Simulate Expired Batch on Invoice</button>
+              <button id="simSoon" class="px-4 py-2 rounded border text-sm">Simulate Expiring Soon</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      // attach listeners for newly rendered inputs
+      const requireExpiryEl = document.getElementById('requireExpiry');
+      const requireManufacturingEl = document.getElementById('requireManufacturing');
+      const dateFormatEl = document.getElementById('dateFormat');
+      const allowExpiredEl = document.getElementById('allowExpired');
+      const expiredWarningDaysEl = document.getElementById('expiredWarningDays');
+      const batchMrpEl = document.getElementById('batchMrp');
+      const batchSalesPriceEl = document.getElementById('batchSalesPrice');
+      const batchRemarksEl = document.getElementById('batchRemarks');
+      const updateBtn = document.getElementById('updateSetting');
+      const simExpired = document.getElementById('simExpired');
+      const simSoon = document.getElementById('simSoon');
+
+      if (requireExpiryEl) requireExpiryEl.addEventListener('change', (e) => setState({ requireExpiry: e.target.checked }));
+      if (requireManufacturingEl) requireManufacturingEl.addEventListener('change', (e) => setState({ requireManufacturing: e.target.checked }));
+      if (dateFormatEl) dateFormatEl.addEventListener('change', (e) => setState({ dateFormat: e.target.value }));
+      if (allowExpiredEl) allowExpiredEl.addEventListener('change', (e) => setState({ allowExpired: e.target.value }));
+      if (expiredWarningDaysEl) expiredWarningDaysEl.addEventListener('input', (e) => handleExpiredWarningInput(e.target.value));
+      if (batchMrpEl) batchMrpEl.addEventListener('change', (e) => setState({ batchMrp: e.target.value }));
+      if (batchSalesPriceEl) batchSalesPriceEl.addEventListener('change', (e) => setState({ batchSalesPrice: e.target.value }));
+      if (batchRemarksEl) batchRemarksEl.addEventListener('change', (e) => setState({ batchRemarks: e.target.value }));
+      if (updateBtn) updateBtn.addEventListener('click', () => showToast({ type: 'success', text: 'Settings updated.' }));
+
+      if (simExpired) simExpired.addEventListener('click', () => simulateInvoiceCheck({ batchNo: 'B-101', daysUntilExpiry: -1 }));
+      if (simSoon) simSoon.addEventListener('click', () => simulateInvoiceCheck({ batchNo: 'B-102', daysUntilExpiry: 30 }));
+    }
+
+    // initial bindings
+    batchEnabledInput.addEventListener('change', (e) => setState({ batchEnabled: e.target.checked }));
+
+    // initial render
+    render();
+  </script>
+</body>
+</html>
